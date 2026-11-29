@@ -314,7 +314,9 @@ async function exportAudio(page, file, info) {
   })()`, EVAL_MS * 5);
   mkdirSync(dirname(file), { recursive: true });
   const fd = openSync(file + '.part', 'w');
-  const CHUNK = 6 * 1024 * 1024;
+  // 2 MB per round trip: a 6 MB chunk (8 MB of base64 in one CDP reply) closed the page on Windows 11 for any
+  // soundtrack over about 8 s at 48 kHz stereo float; 2 MB moves a 30 s soundtrack in 6 round trips.
+  const CHUNK = 2 * 1024 * 1024;
   for (let a = 0; a < meta.size; a += CHUNK) {
     const b64 = await page.eval(`new Promise((ok) => { const r = new FileReader();
       r.onload = () => ok(r.result.slice(r.result.indexOf(',') + 1));
