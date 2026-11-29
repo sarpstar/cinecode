@@ -147,6 +147,7 @@ class Context(unittest.TestCase):
     def test_a_film_mode_cut_is_checked_before_it_is_shown_and_the_check_holds_a_dark_silent_cut(self):
         (self.film / "engine").mkdir()
         (self.film / "renders").mkdir()
+        (self.film / "film.html").write_text("", encoding="utf-8")   # check() reads the page for its SOUND/MUSIC lines
         cut = self.film / "renders" / "draft-v1.mp4"
         subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=0x080808:s=160x90:d=8:r=12", "-f", "lavfi",
                         "-i", "anullsrc=r=48000:cl=stereo", "-shortest", "-pix_fmt", "yuv420p", str(cut)], check=True)
@@ -2390,6 +2391,7 @@ console.log(JSON.stringify({ ahead, farScale: far[2], nearScale: near[2], behind
         (self.film / "engine").mkdir()
         (self.film / "renders").mkdir()
         (self.film / "audio").mkdir()
+        (self.film / "film.html").write_text("", encoding="utf-8")   # check() reads the page for its SOUND/MUSIC lines
         tools = self.film / "tools"
         __import__("shutil").copytree(ROOT / "scripts", tools, dirs_exist_ok=True)
         cut = self.film / "renders" / "draft-v1.mp4"

@@ -282,6 +282,17 @@ window.renderFrame = (f) => {
         probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=nb_frames", "-of", "csv=p=0", "picture.mp4"], cwd=self.root, capture_output=True, text=True, check=True)
         self.assertEqual(probe.stdout.strip(), "4")
 
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "ffmpeg and ffprobe are required")
+    def test_video_run_exits_after_done(self):
+        # #20: a --video run once printed `done` and then sat there (a slow-dying Chrome keeps the event loop
+        # alive through its piped stderr), hanging whatever waited on it. The process must return once the
+        # encoder has finished, with every frame in the file.
+        result = invoke(["--url", "index.html", "--video", "exits.mp4", "--workers", "2"], self.root)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("done: 4 rendered", result.stdout)
+        probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=nb_frames", "-of", "csv=p=0", "exits.mp4"], cwd=self.root, capture_output=True, text=True, check=True)
+        self.assertEqual(probe.stdout.strip(), "4")
+
 
 if __name__ == "__main__":
     unittest.main()

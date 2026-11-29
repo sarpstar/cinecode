@@ -262,6 +262,9 @@ writeStatus();
 log(`done: ${done} rendered, ${skipped} skipped, ${secs.toFixed(1)} s total, ${(done / secs).toFixed(2)} fps, ${chunks.length} worker(s)`);
 if (out) log(`frames: ${out}/%06d.${ext}`);
 if (enc) log(`video: ${resolve(args.video)} (${total} frames @ ${info.fps} fps, no audio yet)`);
+// A slow-dying Chrome keeps the loop alive after `done` (its piped stderr stays open), so the process would sit
+// there until something kills it: leave explicitly, and non-zero when a frame never arrived.
+process.exit(done + skipped === total ? 0 : 1);
 
 // ---------------------------------------------------------------------------
 
