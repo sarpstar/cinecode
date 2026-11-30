@@ -44,6 +44,13 @@ def ebur128(path):
     return vals
 
 
+def duration(path):
+    """Media duration in seconds via ffprobe (0 if unknown); bounds apad so it cannot pad forever."""
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of",
+                          "csv=p=0", path], capture_output=True, text=True).stdout.strip()
+    return float(out or 0)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("mix")
@@ -69,8 +76,10 @@ def main():
         silent = True
     if silent:                                                        # nothing to normalise: keep the length, say why
         if a.video:
+            vd = duration(a.video)   # bound apad: without -t it pads forever and -shortest never stops it (ffmpeg 7.x)
             cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-y", "-i", a.video, "-i", a.mix, "-map", "0:v:0",
-                   "-map", "1:a:0", "-c:v", "copy", "-af", "apad", "-c:a", "aac", "-b:a", "128k", "-shortest", a.output]
+                   "-map", "1:a:0", "-c:v", "copy", "-af", "apad", "-c:a", "aac", "-b:a", "128k", "-shortest",
+                   *(["-t", f"{vd:.3f}"] if vd > 0 else []), a.output]
         else:
             cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-y", "-i", a.mix, "-c:a", "pcm_s24le", a.output]
         subprocess.run(cmd, check=True)
@@ -104,16 +113,14 @@ def main():
               f"measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}:offset={m['target_offset']}:"
               f"linear=true:print_format=json")
         if a.video:
-            dur = lambda f: float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of",
-                                                  "csv=p=0", f], capture_output=True, text=True).stdout.strip() or 0)
-            vd, md = dur(a.video), dur(a.mix)
+            vd, md = duration(a.video), duration(a.mix)
             if attempt == 0 and abs(vd - md) > 0.1:
                 print(f"WARNING: the mix is {md:.2f} s and the picture {vd:.2f} s; the picture keeps its length "
                       f"({'silence pads the end' if md < vd else 'the audio is cut at the last frame'})")
             af += ",apad"                            # the picture decides the length; a short mix never trims it
             cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-y", "-i", a.video, "-i", a.mix, "-map", "0:v:0", "-map", "1:a:0",
                    "-c:v", "copy", "-af", af, "-c:a", "aac", "-b:a", "320k", "-ar", "48000", "-movflags", "+faststart",
-                   "-shortest", a.output]
+                   "-shortest", *(["-t", f"{vd:.3f}"] if vd > 0 else []), a.output]
         else:
             cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-y", "-i", a.mix, "-af", af, "-ar", "48000",
                    "-c:a", "pcm_s24le", a.output]
