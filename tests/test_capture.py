@@ -4,6 +4,7 @@ import hashlib
 import http.server
 import json
 import os
+import re
 import tempfile
 
 os.environ["CINECODE_VIEWER_WAIT"] = "0"   # a final never waits for a viewer in tests
@@ -56,6 +57,26 @@ import { tint } from './lib/theme.mjs';
 const c=document.getElementById('c'),g=c.getContext('2d'),im=new Image();
 im.src=new URLSearchParams(location.search).get('still')||'assets/image.svg';
 window.READY=im.decode().then(()=>({frames:4,fps:24,width:32,height:32,renderer:'regression-test'}));
+window.captureFrame=(i)=>{g.drawImage(im,0,0);g.fillStyle=tint;g.fillRect(i,0,4,4);return c.toDataURL()};
+</script>"""
+
+# A page that probes what it can read, then reports each fetch's outcome in READY's qc lines (capture.mjs logs
+# them with --probe). __SECRET_URL__ is the file: URL of a file outside the film folder.
+PROBE_PAGE = """<!doctype html><canvas id="c" width="32" height="32"></canvas><script type="module">
+import { tint } from './lib/theme.mjs';
+const c=document.getElementById('c'),g=c.getContext('2d'),im=new Image();
+im.src='assets/image.svg';
+const probes=[['file','__SECRET_URL__'],['dotdot','../outside/secret.txt'],['absolute','/outside/secret.txt'],
+  ['encoded','..%2F..%2Fsecret.txt'],['symlink','escape.txt'],['range',location.href]];
+const out={};
+for (const [name,u] of probes) {
+  try {
+    const r = name==='range' ? await fetch(u,{headers:{Range:'bytes=0-9'}}) : await fetch(u);
+    out[name]=r.status;
+  } catch { out[name]='blocked'; }
+}
+window.READY=im.decode().then(()=>({frames:4,fps:24,width:32,height:32,renderer:'regression-test',
+  qc:Object.entries(out).map(([k,v])=>`probe ${k}=${v}`)}));
 window.captureFrame=(i)=>{g.drawImage(im,0,0);g.fillStyle=tint;g.fillRect(i,0,4,4);return c.toDataURL()};
 </script>"""
 
@@ -220,6 +241,65 @@ class Browser(unittest.TestCase):
             server.shutdown()
             server.server_close()
             worker.join(timeout=5)
+
+    def serve_fixture(self, symlink=True):
+        # A film folder (STATE.md, so it is the served root) beside a folder outside it holding a secret file,
+        # plus a symlink inside the film folder pointing at that file.
+        tmp = tempfile.TemporaryDirectory(prefix="cinecode-test-serve-")
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name)
+        film, outside = base / "film", base / "outside"
+        for d in (film, outside, film / "assets", film / "lib"):
+            d.mkdir(parents=True)
+        (film / "STATE.md").write_text("test film", encoding="utf-8")
+        (outside / "secret.txt").write_text("top secret\n", encoding="utf-8")
+        (film / "lib/theme.mjs").write_text("export const tint = '#ffffff';", encoding="utf-8")
+        (film / "assets/image.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32">'
+                                               '<rect width="32" height="32" fill="#ff0000"/></svg>', encoding="utf-8")
+        if symlink:
+            try:
+                os.symlink(outside / "secret.txt", film / "escape.txt")
+            except OSError:
+                self.skipTest("this machine cannot create symlinks")
+        (film / "index.html").write_text(
+            PROBE_PAGE.replace("__SECRET_URL__", (outside / "secret.txt").as_uri()), encoding="utf-8")
+        return film
+
+    def probe(self, film, *args, url="index.html"):
+        result = invoke(["--url", url, "--probe", *args], film)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return dict(re.findall(r"qc: probe (\w+)=(\S+)", result.stdout))
+
+    def test_served_page_cannot_read_outside_the_film_folder(self):
+        found = self.probe(self.serve_fixture())
+        self.assertEqual(found.get("file"), "blocked", "a file:// URL cannot be fetched from a served page")
+        self.assertEqual(found.get("dotdot"), "404", "../ out of the film folder is not served")
+        self.assertEqual(found.get("absolute"), "404", "an absolute path outside the film folder is not served")
+        # Chrome normalizes the %2F into / before sending, so the request arrives as a path inside the root
+        # that is not there (404); a raw request that keeps the encoding is refused by the server (403).
+        # Either way the file outside is never read.
+        self.assertIn(found.get("encoded"), ("403", "404"), "an encoded .. never reads outside the root")
+        self.assertEqual(found.get("symlink"), "403", "a symlink pointing outside the root is refused")
+
+    def test_byte_ranges_return_206(self):
+        found = self.probe(self.serve_fixture(symlink=False))
+        self.assertEqual(found.get("range"), "206", "a Range request on the served page answers 206")
+
+    def test_page_in_a_subfolder_reads_film_folder_siblings_and_resume_still_works(self):
+        (self.root / "engine").mkdir()
+        (self.root / "engine/index.html").write_text(
+            PAGE.replace("'./lib/theme.mjs'", "'../lib/theme.mjs'")
+                .replace("'assets/image.svg'", "'../assets/image.svg'"), encoding="utf-8")
+        self.cap(url="engine/index.html")
+        self.assertIn("0 rendered, 1 skipped", self.cap(url="engine/index.html").stdout)
+        self.image("assets/image.svg", "#0000ff")
+        self.assertIn("1 rendered, 0 skipped", self.cap(url="engine/index.html").stdout)
+
+    def test_file_access_keeps_the_old_route(self):
+        found = self.probe(self.serve_fixture(), "--file-access")
+        self.assertEqual(found.get("file"), "200", "--file-access restores the file:// route")
+        self.assertEqual(found.get("dotdot"), "200", "--file-access lets a page read its parent folder")
+        self.assertEqual(found.get("symlink"), "200", "--file-access follows a symlink out of the folder")
 
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "ffmpeg and ffprobe are required")
     def test_repeated_frames_keep_their_places_in_multi_worker_video(self):

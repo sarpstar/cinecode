@@ -28,6 +28,8 @@
 // Env: CHROME_PATH=/path/to/chrome to override browser discovery.
 // Local frames resume when page/params/loaded local file contents match (not with --video). --fresh regenerates them.
 // HTTP pages render afresh. Local pages with changed unpinned remote assets should use --fresh.
+// A local page is served from 127.0.0.1 (the film folder is the served root), so it cannot read files outside
+// the film folder; --serve-root <dir> widens the root, --file-access restores the old file:// route.
 //
 // Long job in the background with the shell tool's run_in_background (the agent can end its turn; a fresh session
 // reads the status file later):
@@ -35,15 +37,27 @@
 
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync, writeFileSync, writeSync, renameSync } from 'node:fs';
+import { closeSync, createReadStream, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync, writeSync, renameSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp', '.gif': 'image/gif', '.wasm': 'application/wasm',
+  '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf',
+  '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.mp4': 'video/mp4', '.webm': 'video/webm',
+  '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8',
+};
 
 const args = parseArgs(process.argv.slice(2));
 if (args.help || args.h) { usage(null); }
 if (typeof args.url !== 'string' || !args.url.trim()) usage('missing --url value');
-for (const key of ['out', 'video', 'audio', 'status', 'params']) {
+for (const key of ['out', 'video', 'audio', 'status', 'params', 'serve-root']) {
   if (args[key] !== undefined && (typeof args[key] !== 'string' || !args[key].trim())) usage(`--${key} needs a value`);
 }
 const workers = +(args.workers ?? 1);
@@ -67,7 +81,28 @@ if (args.frames !== undefined && (typeof args.frames !== 'string' ||
 const ext = format === 'jpeg' || format === 'jpg' ? 'jpg' : 'png';
 const mime = ext === 'jpg' ? 'image/jpeg' : 'image/png';
 
-const pageUrl = buildUrl(args.url, args.params);
+let serve = null;                 // the loopback server while a local page is served (null for --file-access / http)
+let pageFileUrl = null;           // the page's file: URL
+let pageUrl = buildUrl(args.url, args.params);
+const scheme = /^([a-z]+):\/\//i.exec(args.url)?.[1]?.toLowerCase();
+const isHttpPage = scheme === 'http' || scheme === 'https';
+if (isHttpPage && (args['serve-root'] !== undefined || args['file-access'])) {
+  usage('--serve-root and --file-access only apply to local pages');
+}
+if (!isHttpPage && !args['file-access']) {
+  // A local page is served from a loopback HTTP server (127.0.0.1, random port, Node built-ins only) instead of
+  // opened as file:// with --allow-file-access-from-files: with that flag any script the page loads could fetch()
+  // any file the user can read. --file-access keeps the old route as an escape hatch.
+  const pageFile = scheme === 'file' ? fileURLToPath(new URL(args.url)) : resolve(args.url);
+  if (!existsSync(pageFile)) usage(`no such page: ${args.url}`);
+  pageFileUrl = pathToFileURL(pageFile).href;
+  serve = await startServe(pageFile, typeof args['serve-root'] === 'string' ? args['serve-root'] : null);
+  pageUrl = serve.urlFor(pageFile, args.url, args.params);
+}
+// The resume stamp keys on the page's file URL with its query (the --url's own query, capture=1, --params),
+// exactly as the old file: page URL did — never on the served URL, whose port is random per run.
+const stampKey = serve ? mergeQuery(pageFileUrl, args.url, args.params)
+  : pageUrl.startsWith('file:') ? pageUrl : null;
 const chrome = findChrome();
 const extraFlags = typeof args.flags === 'string' ? args.flags.split(/\s+/).filter(Boolean) : [];
 const statusFile = typeof args.status === 'string' ? resolve(args.status) : null;
@@ -98,6 +133,7 @@ try {
   }
 } catch { /* best effort */ }
 process.on('exit', () => {
+  try { serve?.close(); } catch { /* already closed */ }
   for (const p of browsers) { try { p.kill('SIGKILL'); } catch { /* already gone */ } }
   for (const d of profiles) { try { rmSync(d, { recursive: true, force: true }); } catch { /* best effort */ } }
 });
@@ -120,7 +156,7 @@ if (/swiftshader|llvmpipe|software/i.test(String(info.renderer))) {
 if (args.probe) {
   const meta = Object.fromEntries(['title', 'bounds', 'vo', 'palette', 'lookPalette', 'families', 'sfx'].filter((k) => info[k] !== undefined).map((k) => [k, info[k]]));
   if (Object.keys(meta).length) log(`meta: ${JSON.stringify(meta)}`);
-  await first.close(); process.exit(0);
+  await first.close(); serve?.close(); process.exit(0);
 }
 
 if (args['text-check']) {
@@ -128,7 +164,7 @@ if (args['text-check']) {
   // findings of the same kind and strings are merged into time spans. Exit 1 when anything was found.
   if (!await first.eval('typeof window.textCheck === "function"')) {
     log('text check: this page has no textCheck (load it with textcheck=1 in --params; Film mode pages have none yet)');
-    await first.close(); process.exit(0);
+    await first.close(); serve?.close(); process.exit(0);
   }
   const every = Math.max(1, Math.round(info.fps * (+args['text-check'] > 0 ? +args['text-check'] : 0.5)));
   const spans = [], open = new Map();
@@ -147,7 +183,7 @@ if (args['text-check']) {
     else log(`LOW CONTRAST ${at(sp)}: ${clip(sp.s)}: ${sp.worst} % of its letters' edges are within 2:1 of their surround`);
   }
   if (!spans.length) log('text check: no overlapping lines, no line lost in its ground');
-  await first.close(); process.exit(spans.length ? 1 : 0);
+  await first.close(); serve?.close(); process.exit(spans.length ? 1 : 0);
 }
 
 if (args.verify) {
@@ -159,13 +195,14 @@ if (args.verify) {
   log(`frame ${k} rendered twice (with frame 0 in between): ${same ? 'IDENTICAL' : 'DIFFERENT'}`);
   log(same ? 'deterministic: yes' : 'deterministic: NO - find state carried between frames, Date/performance.now, Math.random');
   await first.close();
+  serve?.close();
   process.exit(same ? 0 : 1);
 }
 
 
 if (typeof args.audio === 'string') {
   await exportAudio(first, resolve(args.audio), info);
-  if (!args.out && !args.video) { await first.close(); process.exit(0); }
+  if (!args.out && !args.video) { await first.close(); serve?.close(); process.exit(0); }
 }
 
 if (!args.out && !args.video) usage('missing --out (or --video / --audio)');
@@ -262,6 +299,7 @@ writeStatus();
 log(`done: ${done} rendered, ${skipped} skipped, ${secs.toFixed(1)} s total, ${(done / secs).toFixed(2)} fps, ${chunks.length} worker(s)`);
 if (out) log(`frames: ${out}/%06d.${ext}`);
 if (enc) log(`video: ${resolve(args.video)} (${total} frames @ ${info.fps} fps, no audio yet)`);
+serve?.close();   // a listening server would keep the process alive after `done`
 
 // ---------------------------------------------------------------------------
 
@@ -335,8 +373,8 @@ async function exportAudio(page, file, info) {
 // Content hashes catch replacements that preserve size/date. Read in chunks so a large video does not fill RAM.
 // Remote pages are rendered afresh because their complete inputs cannot be verified from the local filesystem.
 function pageStamp(page) {
-  if (!pageUrl.startsWith('file:')) return null;
-  const h = createHash('sha256').update(JSON.stringify([pageUrl, format, quality]));
+  if (!stampKey) return null;
+  const h = createHash('sha256').update(JSON.stringify([stampKey, format, quality]));
   const buffer = Buffer.allocUnsafe(1024 * 1024);
   for (const file of page.localFiles()) {
     h.update('\0').update(file).update('\0');
@@ -376,8 +414,8 @@ async function openPage(chromePath, url) {
     '--use-mock-keychain', '--password-store=basic',   // never ask the system keychain (a macOS dialog)
     '--hide-scrollbars', '--enable-gpu', '--ignore-gpu-blocklist',
     '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
-    '--allow-file-access-from-files',
   ];
+  if (args['file-access']) flags.push('--allow-file-access-from-files');   // the old file:// route, escape hatch only
   if (process.platform === 'darwin') flags.push('--use-angle=metal');
   flags.push(...extraFlags);
   const proc = spawn(chromePath, [...flags, url], { stdio: ['ignore', 'ignore', 'pipe'] });
@@ -472,7 +510,17 @@ async function openPage(chromePath, url) {
 
   return {
     localFiles() {
-      return [...new Set([...loadedUrls].filter((u) => u.startsWith('file:')).map((u) => fileURLToPath(new URL(u))))].sort();
+      // Served URLs map back to the files they came from; the stamp records real (symlink-resolved) paths, so a
+      // film rendered with an older kit re-renders its frames once.
+      const files = [];
+      for (const u of loadedUrls) {
+        if (u.startsWith('file:')) { files.push(fileURLToPath(new URL(u))); continue; }
+        if (serve && u.startsWith(serve.origin + '/')) {
+          const f = serve.fileFor(new URL(u).pathname);
+          if (f) files.push(f);
+        }
+      }
+      return [...new Set(files.map((f) => { try { return realpathSync(f); } catch { return f; } }))].sort();
     },
     async eval(expression, ms = EVAL_MS) {
       const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, ms);
@@ -523,10 +571,136 @@ function findChrome() {
 }
 
 function buildUrl(u, params) {
-  const base = /^[a-z]+:\/\//i.test(u) ? new URL(u) : pathToFileURL(resolve(u));
-  base.searchParams.set('capture', '1');
-  if (params) for (const [k, v] of new URLSearchParams(params)) base.searchParams.set(k, v);
-  return base.href;
+  const base = /^[a-z]+:\/\//i.test(u) ? u : pathToFileURL(resolve(u)).href;
+  return mergeQuery(base, u, params);
+}
+
+// The --url's own query (?still=...) plus capture=1 plus --params, in the order the old file: URL had them.
+function mergeQuery(href, originalUrl, params) {
+  const u = new URL(href);
+  if (originalUrl && /^[a-z]+:\/\//i.test(originalUrl)) {
+    for (const [k, v] of new URL(originalUrl).searchParams) u.searchParams.set(k, v);
+  }
+  u.searchParams.set('capture', '1');
+  if (params) for (const [k, v] of new URLSearchParams(params)) u.searchParams.set(k, v);
+  return u.href;
+}
+
+// ---------------------------------------------------------------------------
+// The loopback server: a local page is served from 127.0.0.1 (random port, Node built-ins only) instead of opened
+// as file:// with --allow-file-access-from-files, so a page cannot read files outside its film folder.
+// ---------------------------------------------------------------------------
+
+// The served root is the film folder: the nearest folder at or above the page that holds STATE.md, or the page's
+// own folder when there is none. --serve-root widens it.
+function serveRootFor(pageFile, override) {
+  let root = override ? resolve(override) : null;
+  if (root) {
+    if (!existsSync(root) || !statSync(root).isDirectory()) usage(`--serve-root is not a directory: ${override}`);
+    return realpathSync(root);
+  }
+  let dir = dirname(pageFile);
+  for (;;) {
+    if (existsSync(join(dir, 'STATE.md'))) return realpathSync(dir);
+    const parent = dirname(dir);
+    if (parent === dir) return realpathSync(dirname(pageFile));
+    dir = parent;
+  }
+}
+
+// Resolve a request path to a real file inside the root, or a status explaining why not: paths are resolved
+// through symlinks and must stay inside the root, so a symlink pointing outside gets 403, a path that escapes
+// it after decoding (an encoded ..) gets 403, and a path that lands nowhere gets 404.
+function resolveServed(root, pathname) {
+  let decoded;
+  try { decoded = decodeURIComponent(pathname); } catch { return { status: 400 }; }
+  const joined = resolve(root, '.' + decoded.replaceAll('/', sep));
+  // A path that already escapes the root lexically (an encoded ..) is refused even when its target does not exist.
+  if (joined !== root && !joined.startsWith(root + sep)) return { status: 403, file: joined };
+  let real;
+  try { real = realpathSync(joined); } catch { return { status: 404 }; }
+  if (real !== root && !real.startsWith(root + sep)) return { status: 403, file: real };
+  try {
+    if (statSync(real).isDirectory()) {
+      const index = join(real, 'index.html');
+      if (!existsSync(index)) return { status: 404 };
+      real = realpathSync(index);
+    }
+  } catch { return { status: 404 }; }
+  return { status: 200, file: real };
+}
+
+async function startServe(pageFile, serveRootArg) {
+  const root = serveRootFor(pageFile, serveRootArg);
+  const pageReal = realpathSync(pageFile);
+  if (pageReal !== root && !pageReal.startsWith(root + sep)) {
+    usage(`--serve-root ${serveRootArg}: the page is outside it`);
+  }
+  const blocked = new Set();   // a path outside the root is named once in the log
+  const server = createServer((req, res) => {
+    const send = (status, body, headers = {}) => {
+      res.writeHead(status, { 'Cache-Control': 'no-store', ...headers });
+      if (req.method === 'HEAD' || body === undefined) res.end();
+      else res.end(body);
+    };
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      send(405, 'method not allowed', { Allow: 'GET, HEAD' });
+      return;
+    }
+    let pathname;
+    try { pathname = new URL(req.url, 'http://127.0.0.1').pathname; } catch { send(400, 'bad request'); return; }
+    const found = resolveServed(root, pathname);
+    if (found.status !== 200) {
+      if (found.status === 403 && found.file && !blocked.has(found.file)) {
+        blocked.add(found.file);
+        log(`blocked: ${found.file} is outside the served root (${root}); pass --serve-root <dir> to widen it`);
+      }
+      send(found.status, found.status === 403 ? 'outside the served root' : found.status === 400 ? 'bad request' : 'not found');
+      return;
+    }
+    let file = found.file;
+    let size;
+    try { size = statSync(file).size; } catch { send(404, 'not found'); return; }
+    const type = MIME[extname(file).toLowerCase()] ?? 'application/octet-stream';
+    // Single byte ranges are served, so media can seek; a Range the server cannot parse is ignored (200).
+    const range = req.headers.range;
+    const m = range ? /^bytes=(\d*)-(\d*)$/.exec(range.trim()) : null;
+    if (m && !(m[1] === '' && m[2] === '')) {
+      let start = m[1] === '' ? size - Number(m[2]) : Number(m[1]);
+      const end = m[2] === '' ? size - 1 : Number(m[2]);
+      if (m[1] === '' && start < 0) start = 0;   // a suffix range longer than the file starts at its beginning
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start || end >= size) {
+        send(416, 'range not satisfiable', { 'Content-Range': `bytes */${size}` });
+        return;
+      }
+      res.writeHead(206, { 'Cache-Control': 'no-store', 'Content-Type': type, 'Accept-Ranges': 'bytes',
+        'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1 });
+      if (req.method === 'HEAD') { res.end(); return; }
+      createReadStream(file, { start, end }).pipe(res);
+      return;
+    }
+    res.writeHead(200, { 'Cache-Control': 'no-store', 'Content-Type': type, 'Accept-Ranges': 'bytes',
+      'Content-Length': size });
+    if (req.method === 'HEAD') { res.end(); return; }
+    createReadStream(file).pipe(res);
+  });
+  const port = await new Promise((ok, fail) => {
+    server.once('error', fail);
+    server.listen(0, '127.0.0.1', () => { server.removeListener('error', fail); ok(server.address().port); });
+  });
+  const origin = `http://127.0.0.1:${port}`;
+  return {
+    root, origin,
+    urlFor(file, originalUrl, params) {
+      const rel = relative(root, realpathSync(file)).split(sep).map((s) => encodeURIComponent(s)).join('/');
+      return mergeQuery(`${origin}/${rel}`, originalUrl, params);
+    },
+    fileFor(pathname) {
+      const found = resolveServed(root, pathname);
+      return found.status === 200 ? found.file : null;
+    },
+    close() { server.close(); },
+  };
 }
 
 function parseArgs(argv) {
@@ -550,7 +724,8 @@ function usage(msg) {
     'usage: node capture.mjs --url <page.html|http://...> --out <dir> [--workers N] [--start A] [--end B]\n' +
     '                        [--format png|jpeg] [--quality 0.95] [--params "w=1920&h=804"] [--probe] [--verify] [--text-check 0.5]\n' +
     '                        [--status progress.json] [--flags "--extra-chrome-flag ..."] [--frames "0,48,96"]\n' +
-    '                        [--video picture.mp4 [--crf 17] [--maxrate 10M]] [--fresh] [--audio sound.wav]');
+    '                        [--video picture.mp4 [--crf 17] [--maxrate 10M]] [--fresh] [--audio sound.wav]\n' +
+    '                        [--serve-root <dir>] [--file-access]');
   process.exit(msg ? 2 : 0);
 }
 function log(s) { console.log(`[capture] ${s}`); }

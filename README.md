@@ -328,7 +328,7 @@ filmim/
 
 **Filmlerim nereye gidiyor?** Ajanı başlattığın klasöre: o klasör boşsa ya da yalnızca filmlerden oluşuyorsa her film orada kendi alt klasörünü alır; değilse (ev klasörün, masaüstü, bir kod projesi) ajan orada bir kez `Filmler` klasörü açar ve bütün filmleri onda toplar. Ajan sana yolu söyler. Bir dahakine ajanı aynı yerde başlat; "devam et" dediğinde filmlerin adlarıyla listelenir. Klasör seçmeden başlarsan (Claude uygulamasında klasörsüz bir sohbet), filmler ev klasöründeki `Filmler` klasörüne gider ve ajan sohbeti o filmin klasörüne taşır; böylece kareler, müzik ve taslak sohbette görünür.
 
-**Filmim nerede? Git bilmem gerekir mi?** Bitmiş film, film klasörüne `<başlık>.mp4` olarak kopyalanır ve ajan sana o yolu verir; ihtiyacın olan tek dosya odur. Git'e hiç dokunman gerekmez: kuruluysa ajan filmin metin dosyalarının yerel bir geçmişini tutar (kötü bir düzeltme geri alınabilsin diye). Hiçbir yere yüklenmez, videolar da bu geçmişe girmez.
+**Filmim nerede? Git bilmem gerekir mi?** Bitmiş film, film klasörüne `<başlık>.mp4` olarak kopyalanır ve ajan sana o yolu verir; ihtiyacın olan tek dosya odur. Git'e hiç dokunman gerekmez: kuruluysa ajan filmin metin dosyalarının yerel bir geçmişini tutar (kötü bir düzeltme geri alınabilsin diye). Hiçbir yere yüklenmez, videolar da bu geçmişe girmez. Render, film klasörünü yalnızca 127.0.0.1 üzerinden sunar; film sayfası klasörün dışındaki dosyaları okuyamaz.
 
 **Bir filmi beğendim, sonraki aynı formatta olabilir mi?** Evet. Finalden sonra "formatı kaydet" de; sonraki seferde "aynı formatta" de. Görünüm, font, ses, kamera dili ve ritim korunur, yalnızca fikir sorulur; sahneler ve sözler yeni fikre göre baştan yapılır. Formatlar senin bilgisayarında kalır (`~/.cinecode/formats`).
 
