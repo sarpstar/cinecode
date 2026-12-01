@@ -243,7 +243,7 @@ try {
       const buf = await grab(pages[i], f);
       if (file) {
         writeFileSync(file + '.part', buf);
-        renameSync(file + '.part', file);         // never leave a half-written frame behind
+        await renameWithRetry(file + '.part', file);   // never leave a half-written frame behind
       }
       if (enc) await toEncoder(k, buf);
       done++;
@@ -322,7 +322,7 @@ async function exportAudio(page, file, info) {
     writeSync(fd, Buffer.from(b64, 'base64'));
   }
   closeSync(fd);
-  renameSync(file + '.part', file);
+  await renameWithRetry(file + '.part', file);
   await page.eval('delete window.__cinecodeWav, true');
   const secs = meta.n / meta.sr, film = info.frames / info.fps;
   const peakDb = meta.peak > 0 ? (20 * Math.log10(meta.peak)).toFixed(1) : '-inf';
@@ -363,7 +363,7 @@ function writeStatus() {
   try {
     mkdirSync(dirname(statusFile), { recursive: true });
     writeFileSync(statusFile + '.part', JSON.stringify(status, null, 2) + '\n');
-    renameSync(statusFile + '.part', statusFile);
+    renameSyncWithRetry(statusFile + '.part', statusFile);
   } catch (e) { console.error(`[capture] could not write status file: ${e.message}`); }
 }
 
@@ -555,3 +555,28 @@ function usage(msg) {
 }
 function log(s) { console.log(`[capture] ${s}`); }
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+// Windows: a virus scanner or indexer may hold a fresh file for a moment, so the rename fails with
+// EBUSY/EPERM/EACCES even though the file is fine. Retry briefly instead of failing the render;
+// a file still locked after ~5 s is a real error. (cinecode #5)
+async function renameWithRetry(from, to) {
+  for (let i = 0; ; i++) {
+    try { renameSync(from, to); return; }
+    catch (e) {
+      if (!['EBUSY', 'EPERM', 'EACCES'].includes(e.code) || i >= 20) throw e;
+      await sleep(250);
+    }
+  }
+}
+
+// The status writer runs on the signal path and inside the progress tick, so it stays synchronous
+// and retries only briefly (5 x 100 ms): a still-locked status file is logged, never fatal. (#5)
+function renameSyncWithRetry(from, to) {
+  for (let i = 0; ; i++) {
+    try { renameSync(from, to); return; }
+    catch (e) {
+      if (!['EBUSY', 'EPERM', 'EACCES'].includes(e.code) || i >= 5) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    }
+  }
+}
