@@ -3616,6 +3616,18 @@ console.log(JSON.stringify({ ahead, farScale: far[2], nearScale: near[2], behind
         own = {"palette": {"bg": "#20140c", "ink": "#efe2c4", "accent": "#3fa7a1"}, "lookPalette": {"bg": "#000000"},
                "families": ["Shrikhand"]}
         self.assertEqual(make.taste_line(own), "")
+        custom_look = {"palette": {"bg": "#20140c", "ink": "#efe2c4", "accent": "#3fa7a1"}, "lookPalette": None,
+                       "families": []}
+        self.assertEqual(make.taste_line(custom_look), "",
+                         "a film's own look entry has no family palette to be the untouched default of (#7)")
+
+    def test_stock_looks_match_the_template_families(self):
+        text = (ROOT / "templates" / "quick" / "film.html").read_text(encoding="utf-8")
+        looks = re.findall(r"^  '([a-z0-9-]+)': \{ grade:", text, re.M)
+        stock = re.findall(r"'([a-z0-9-]+)'", re.search(r"const STOCK_LOOKS = \[([^\]]+)\]", text).group(1))
+        self.assertEqual(len(looks), 8)
+        self.assertEqual(sorted(stock), sorted(looks),
+                         "a new stock family belongs in STOCK_LOOKS too, or its palette never flags (#7)")
 
 
 if __name__ == "__main__":

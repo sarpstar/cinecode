@@ -64,6 +64,10 @@ const LOOKS = {
   'handmade-ink': { grade: 'grayscale(0.6) sepia(0.15) contrast(1.1)', bloom: 0, texture: 'halftone', vignette: 0.2, grain: 0.04, grainHold: Infinity, hold: 12, line: 0.003, steps: 2,
     palette: { bg: '#efe7d6', ink: '#16130f', accent: '#b3322a', dim: '#8c8475' } },
 };
+// The kit's eight families above: a look whose id is not one of these is the film's own (a new LOOKS entry), so its
+// palette is never the family's untouched default — the meta below reports no lookPalette for it (#7).
+const STOCK_LOOKS = ['cinematic-realistic', 'anime-cel', 'pastel-storybook', 'claymation', 'papercut-collage',
+                     'retro-synthwave-vhs', 'glossy-commercial', 'handmade-ink'];
 const LOOK_ID = new URLSearchParams(location.search).get('look') || 'cinematic-realistic';
 const LOOK = LOOKS[LOOK_ID] ?? LOOKS['cinematic-realistic'];
 // Finishing: all off unless the user turned it on (the director card, quick-mode.md §2). Each one on its own:
@@ -1555,7 +1559,7 @@ window.READY = loadType(TYPE).then(loadFormulas).then(() => document.fonts.ready
   return { frames: FRAMES, fps: FPS, width: W, height: H, renderer: 'canvas2d', qc: qc.warnings,
            title: TITLE, bounds: SCENES.map((s) => s.from).concat(DURATION), vo: VO.length,
            sfx: SFX.map((e) => [Math.round(e.at * 100) / 100, e.voice, e.dur ?? null]),
-           palette: PALETTE, lookPalette: LOOK.palette, families: Object.values(TYPE.roles || {}).filter(Boolean).map((r) => r.family) };
+           palette: PALETTE, lookPalette: STOCK_LOOKS.includes(LOOK_ID) ? LOOK.palette : null, families: Object.values(TYPE.roles || {}).filter(Boolean).map((r) => r.family) };
 });
 
 // Text check (make.py runs it on drafts and finals, ?textcheck=1 only; renders never take this path). Every fillText and
