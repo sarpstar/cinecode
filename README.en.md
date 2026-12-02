@@ -178,6 +178,8 @@ git clone https://github.com/sarpstar/cinecode.git ~/.claude/skills/cinecode
 
 The skill starts on everyday film, animation and ad phrases ("kısa film", "animasyon", "reklam filmi", "ürün videosu", "tanıtım videosu", "make a short film", "product video", "ad").
 
+If you use the kit without installing it as a skill — for example by cloning it and having the agent read `SKILL.md` directly — the guard stays off: the film's setup says GUARD OFF. The tools and checks (`make.py`, `qc.py`) run the same; only the guard hooks that stop a few mistakes as they happen are missing.
+
 ### 1. Claude desktop app (Code)
 
 Open the Claude desktop app, switch to **Code**, select an empty folder for your film, and type **"I want to make a short film"** (Turkish: **"Kısa film yapmak istiyorum"**).

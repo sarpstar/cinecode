@@ -2246,6 +2246,9 @@ console.log(JSON.stringify({ ahead, farScale: far[2], nearScale: near[2], behind
             self.assertNotIn("fresh subagent per task", t.read_text(encoding="utf-8"), t.name)
         self.assertIn("prediction test", (ROOT / "README.en.md").read_text(encoding="utf-8"))
         self.assertIn("tahmin testi", (ROOT / "README.md").read_text(encoding="utf-8"))
+        for doc, phrase in (("README.md", "bekçi kapalı kalır"), ("README.en.md", "the guard stays off")):
+            self.assertIn(phrase, (ROOT / doc).read_text(encoding="utf-8"),
+                          f"{doc} says the guard stays off without a skill install (#7)")
         quick = (ROOT / "references" / "quick-mode.md").read_text(encoding="utf-8")
         self.assertIn("**Look named:**", quick)
         self.assertIn("(Quick mode's code score)", (ROOT / "references" / "sound.md").read_text(encoding="utf-8"))

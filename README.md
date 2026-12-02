@@ -178,6 +178,8 @@ git clone https://github.com/sarpstar/cinecode.git ~/.claude/skills/cinecode
 
 Beceri gündelik film, animasyon ve reklam cümleleriyle başlar ("kısa film", "animasyon", "reklam filmi", "ürün videosu", "tanıtım videosu", "make a short film", "product video", "ad").
 
+Kiti skill olarak kurmadan kullanırsan — örneğin klonlayıp `SKILL.md` dosyasını doğrudan okutarak — bekçi kapalı kalır: filmin kurulumu GUARD OFF der. Araçlar ve kontroller (`make.py`, `qc.py`) aynı çalışır; yalnızca hataları anında durduran bekçi kancaları eksik kalır.
+
 ### 1. Claude masaüstü uygulaması (Code)
 
 Claude masaüstü uygulamasını aç, **Code**'a geç, filmin için boş bir klasör seç ve **"Kısa film yapmak istiyorum"** yaz (İngilizcesi: **"I want to make a short film"**).
