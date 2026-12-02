@@ -3292,6 +3292,44 @@ console.log(JSON.stringify({ ahead, farScale: far[2], nearScale: near[2], behind
         self.assertIn("OUTSIDE THIS CHAT", r.stdout, "the chat moves into a film it cannot show files from")
         self.assertEqual(init_film.outside_chat(str(chat / "film"), str(chat)), "", "a film inside the chat's folder")
 
+    def test_an_unreadable_folder_counts_as_content_not_a_crash(self):
+        import init_film
+        home = self.root / "home"
+        (home / "Application Data").mkdir(parents=True)
+        real_listdir = os.listdir
+
+        def listdir(p):
+            if os.path.basename(str(p)) == "Application Data":
+                raise PermissionError(5, "Access is denied", str(p))   # the Windows junction in #4
+            return real_listdir(p)
+
+        with patch.object(init_film.os, "listdir", listdir):
+            got = init_film.films_folder(str(home), "Filmler")
+        self.assertEqual(got, str(home / "Filmler"))
+
+    def test_a_link_to_an_empty_folder_counts_as_content(self):
+        import init_film
+        home = self.root / "home"
+        target = self.root / "elsewhere"
+        home.mkdir(parents=True)
+        target.mkdir(parents=True)
+        try:
+            os.symlink(target, home / "alias")
+        except OSError:
+            self.skipTest("this platform cannot make a symlink here")
+        self.assertEqual(init_film.films_folder(str(home), "Filmler"), str(home / "Filmler"))
+
+    def test_deeply_nested_empty_folders_count_as_content(self):
+        import init_film
+        shallow = self.root / "shallow"
+        (shallow / "a" / "b").mkdir(parents=True)
+        self.assertEqual(init_film.films_folder(str(shallow), "Filmler"), str(shallow),
+                         "two levels of empty folders is still an empty folder")
+        deep = self.root / "deep"
+        (deep / "a" / "b" / "c").mkdir(parents=True)
+        self.assertEqual(init_film.films_folder(str(deep), "Filmler"), str(deep / "Filmler"),
+                         "a third level is content: the walk stops instead of reading a whole home folder")
+
     def test_agents_md_keeps_the_users_own_lines(self):
         import init_film
         path = self.root / "AGENTS.md"

@@ -197,13 +197,33 @@ def films_folder(cwd, name):
     for cand in dict.fromkeys((name, "Filmler", "Films")):
         if os.path.isdir(os.path.join(cwd, cand)):
             return os.path.join(cwd, cand)
-    empty = lambda p: os.path.isdir(p) and all(empty(os.path.join(p, e)) for e in os.listdir(p) if not e.startswith("."))
+    empty = lambda p: _empty_dir(p)
     entries = [e for e in os.listdir(cwd) if not e.startswith(".") and not empty(os.path.join(cwd, e))
                and not predealt(os.path.join(cwd, e))]           # a hand dealt for the film about to be set up
     if is_film(cwd) or film_above(cwd) or all(os.path.isdir(os.path.join(cwd, e)) and is_film(os.path.join(cwd, e))
                                               for e in entries):
         return cwd
     return os.path.join(cwd, name)
+
+
+def _empty_dir(p, depth=0):
+    """True when p holds nothing but hidden entries and empty folders.
+
+    A folder that cannot be listed, a link, or anything below the second
+    level counts as content: on Windows a home folder holds junctions
+    like 'Application Data' that os.listdir cannot read, and walking a
+    whole home folder is slow. Counting them as content sends the film
+    into the films folder instead of crashing (#4).
+    """
+    if os.path.islink(p) or not os.path.isdir(p):
+        return False
+    if depth > 1:
+        return False
+    try:
+        names = [e for e in os.listdir(p) if not e.startswith(".")]
+    except OSError:
+        return False
+    return all(_empty_dir(os.path.join(p, e), depth + 1) for e in names)
 
 
 def outside_chat(root, cwd):
