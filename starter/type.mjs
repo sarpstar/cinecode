@@ -23,6 +23,10 @@ const TYPE_SUBSETS = {
 const TYPE_FALLBACK = { display: 'ui-sans-serif, -apple-system, "Helvetica Neue", Arial, sans-serif',
   text: 'ui-sans-serif, -apple-system, "Helvetica Neue", Arial, sans-serif', mono: 'ui-monospace, Menlo, monospace' };
 const TYPE_TR_TEST = 'İıĞğŞşÇçÖöÜü';
+const TYPE_PUNCT_TEST = '…—–‘’“”•·‹›«»§¶©®™°';   // typographic punctuation a film puts on screen (#7): the latin
+// subset's unicode range claims U+2000-206F, but a file can still lack a mark, so every role is checked against
+// these whether or not the film's check.strings use them. Currency ( ₺ € $ ), primes ( ′ ″ ) and daggers ( † ‡ )
+// are NOT in this set — most latin files lack ₺/′/″, so a film that shows them adds them to TYPE.check.strings.
 const STRETCH = [[50, 'ultra-condensed'], [62.5, 'extra-condensed'], [75, 'condensed'], [87.5, 'semi-condensed'], [100, 'normal'],
   [112.5, 'semi-expanded'], [125, 'expanded'], [150, 'extra-expanded'], [200, 'ultra-expanded']];
 
@@ -270,11 +274,12 @@ function minCap(W, H, kind = 'text') {
 
 // TYPE.check = { strings: { display: ['TITLE'], text: ['a line'] }, sizes: { text: 0.034, legal: 0.024 } (share of the
 // short side), maxChars: 32, palette: { bg, ink } }. Errors stop the render; warnings go to the capture log.
+// Every role is also checked against TYPE_PUNCT_TEST, and for tr against TYPE_TR_TEST.
 function typeCheck(g, T, W, H, palette) {
   const errors = [], warnings = [], c = (T && T.check) || {};
   for (const [name, r] of Object.entries((T && T.roles) || {})) {
     if (!r) continue;
-    const strs = [...(c.strings?.[name] || []), ...(T.lang === 'tr' || T.lang == null ? [TYPE_TR_TEST] : [])].join('');
+    const strs = [...(c.strings?.[name] || []), TYPE_PUNCT_TEST, ...(T.lang === 'tr' || T.lang == null ? [TYPE_TR_TEST] : [])].join('');
     const m = missingGlyphs(g, r.family, strs);
     if (m) errors.push(`${name} "${r.family}" has no glyphs for: ${m}`);
   }
@@ -296,4 +301,4 @@ function typeCheck(g, T, W, H, palette) {
   return { errors, warnings };
 }
 
-export { TYPE_SUBSETS, TYPE_FALLBACK, TYPE_TR_TEST, loadType, typeFont, autoTrack, setType, up, low, wrap, headroom, typeReveal, breathe, kineticCaptions, captionPunch, contrast, missingGlyphs, minCap, typeCheck };
+export { TYPE_SUBSETS, TYPE_FALLBACK, TYPE_TR_TEST, TYPE_PUNCT_TEST, loadType, typeFont, autoTrack, setType, up, low, wrap, headroom, typeReveal, breathe, kineticCaptions, captionPunch, contrast, missingGlyphs, minCap, typeCheck };

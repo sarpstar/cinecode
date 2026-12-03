@@ -411,6 +411,47 @@ console.log(JSON.stringify({ ahead, farScale: far[2], nearScale: near[2], behind
         self.assertEqual(r["mid"], [3, 6, -2.5])                         # CAM.path moves any field it is given
         self.assertEqual(r["haze"], [0, 1])
 
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_the_type_check_catches_a_missing_ellipsis(self):
+        # #7 item 3: typeCheck only looked at check.strings and the Turkish test string, so a role whose
+        # latin file lacks "…" rendered broken. Every role is now also checked against TYPE_PUNCT_TEST.
+        script = r"""
+import { pathToFileURL } from 'node:url';
+const { typeCheck, TYPE_PUNCT_TEST } = await import(pathToFileURL(process.argv[1]).href);
+// A canvas that measures a missing glyph through the fallback: its width changes with the fallback font,
+// exactly what missingGlyphs() looks for. A present glyph measures the same whatever the fallback is.
+const ctx = (missing) => ({
+  font: '', letterSpacing: '',
+  save() {}, restore() {},
+  measureText(ch) {
+    const fam = (this.font.match(/"([^"]+)"/) || [])[1] || '';
+    const fb = this.font.includes('monospace') ? 0 : this.font.includes('serif') ? 1 : 2;
+    const miss = missing[fam] && missing[fam].has(ch);
+    return { width: miss ? [10, 13, 16][fb] : 11, actualBoundingBoxAscent: 40 };
+  },
+});
+const T = (family) => ({ lang: 'en', roles: { text: { family } }, check: { strings: { text: ['TITLE'] } } });
+const noEllipsis = typeCheck(ctx({ NoEllipsis: new Set(['…']) }), T('NoEllipsis'), 1920, 1080, null);
+const full = typeCheck(ctx({}), T('Full'), 1920, 1080, null);
+console.log(JSON.stringify({ punct: TYPE_PUNCT_TEST, noEllipsis: noEllipsis.errors, full: full.errors }));
+"""
+        out = subprocess.run(["node", "--input-type=module", "-e", script, str(ROOT / "starter" / "type.mjs")],
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr[-1500:])
+        r = json.loads(out.stdout)
+        self.assertIn("…", r["punct"])                                    # the reported character is in the set
+        self.assertEqual(r["noEllipsis"], ['text "NoEllipsis" has no glyphs for: …'])
+        self.assertEqual(r["full"], [])                                   # a complete face passes clean
+
+    def test_the_type_check_punctuation_set_matches_the_film_template(self):
+        src = (ROOT / "starter" / "type.mjs").read_text(encoding="utf-8")
+        film = (ROOT / "templates" / "quick" / "film.html").read_text(encoding="utf-8")
+        const = re.search(r"const TYPE_PUNCT_TEST = '([^']+)';", src).group(1)
+        self.assertEqual(const, '…—–‘’“”•·‹›«»§¶©®™°')     # the punctuation a film puts on screen (#7)
+        self.assertEqual(re.search(r"const TYPE_PUNCT_TEST = '([^']+)';", film).group(1), const)
+        line = [ln for ln in src.splitlines() if "TYPE_PUNCT_TEST" in ln and "const strs" in ln][0]
+        self.assertIn(line.strip(), film)                  # the inline copy checks the same string
+
     def test_the_card_view_is_drawn_in_the_code(self):
         sys.path.insert(0, str(ROOT / "scripts"))
         import make

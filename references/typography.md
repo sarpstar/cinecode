@@ -105,7 +105,11 @@ With the kit's MOTION helpers and `typeReveal()`:
 - **Diacritic headroom**: boxes, masks and line spacing are measured from `headroom()` (İ, Ğ, Ü above the cap height;
   Ş, Ç below the baseline), never from the cap height alone. Test every text box with `İĞÜŞÖÇ ığüşöç`.
 - **Coverage**: every library font is verified for İıĞğŞşÇçÖöÜü; `typeCheck()` still measures each role's glyphs at
-  load (the user's own fonts are not in the library) and stops the render on a missing glyph.
+  load (the user's own fonts are not in the library) and stops the render on a missing glyph — it checks the film's
+  own `check.strings`, the Turkish test string, and the typographic punctuation set (`… — – ‘ ’ “ ” • · ‹ › « » § ¶
+  © ® ™ °`, `TYPE_PUNCT_TEST`), because a file can lack a mark its subset's unicode range claims (#7). Currency
+  (`₺` `€` `$`), primes (`′` `″`) and daggers (`†` `‡`) are not in that set: a film that shows them adds them to
+  its own `check.strings`.
 
 ## 8. Cinematic titles, ad typography, talking-head tactics
 
@@ -259,7 +263,8 @@ Italic + Geist Mono · Anybody (wdth 150, Black) + Kalam Bold · Dela Gothic One
 
 ## 13. Type QC (review rubric)
 
-Automated: `typeCheck()` at load (missing glyphs and contrast < 3:1 stop the render; cap height under the phone
+Automated: `typeCheck()` at load (missing glyphs — the film's `check.strings`, the Turkish test string and the
+typographic punctuation set — and contrast < 3:1 stop the render; cap height under the phone
 minimum, contrast < 4.5:1, over-long lines go to the capture log as `qc:`); `type_extract.py contrast <frame> --box
 … --ink …` for type over picture (frame only the type being checked); the specimen card's footer. Per review:
 
