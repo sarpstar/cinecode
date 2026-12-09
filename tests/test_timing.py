@@ -40,6 +40,12 @@ assert.deepEqual(clock.sectionNames(), ['intro', 'verse', 'chorus']);
 // Lyric lines appear 130 ms before the first word.
 assert.equal(clock.lineTime({ bar: 8, beat: 0 }), 15.87);
 assert.equal(clock.lineTime({ time: 10 }), 9.87);
+// A line supplied as an absolute film time (from an .lrc or lyrics_align.py)
+// must also be accepted inside a cue file, not only passed straight to lineTime.
+const timedCues = { bpm: 120, lines: [{ text: 'spoken', time: 10 }, { text: 'sung', bar: 8, beat: 0 }] };
+const timedClock = createClock(timedCues);
+assert.equal(timedClock.lineTime(timedCues.lines[0]), 9.87);
+assert.equal(timedClock.lineTime(timedCues.lines[1]), 15.87);
 
 // 6/8 read as three beats a bar: a bar is 1.5 s at 120 BPM.
 const sixEight = createClock({ bpm: 120, beatsPerBar: 3 });

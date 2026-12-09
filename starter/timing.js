@@ -18,7 +18,8 @@
 //     "bars": [0, 1.9, 3.8],      // optional: measured bar-start times (beat_grid.py --json,
 //                                  // or an outside beat analysis); beats inside a bar interpolate
 //     "lines": [                  // optional: lyric lines, for on-screen type
-//       { "text": "...", "bar": 8, "beat": 0 }
+//       { "text": "...", "bar": 8, "beat": 0 },
+//       { "text": "...", "time": 12.5 }   // or an absolute film time (e.g. from an .lrc)
 //     ]
 //   }
 //
@@ -60,8 +61,11 @@ function checkCues(c) {
   if (!Array.isArray(lines)) fail('lines must be a list');
   for (const l of lines) {
     if (!l || typeof l !== 'object' || typeof l.text !== 'string') fail('each line needs text');
+    // lineTime() also accepts an absolute film time ({ time }), so cue-file
+    // validation must accept the same shape instead of demanding bar/beat.
+    if (isNum(l.time)) continue;
     if (!Number.isInteger(l.bar) || l.bar < 0 || !isNum(l.beat) || l.beat < 0) {
-      fail('line "' + l.text.slice(0, 30) + '" needs a whole bar and a beat of 0 or more');
+      fail('line "' + l.text.slice(0, 30) + '" needs a whole bar and a beat of 0 or more, or a time');
     }
   }
   return { bpm: c.bpm, beatsPerBar: bpb, beat0,
