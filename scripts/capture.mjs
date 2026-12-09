@@ -155,8 +155,23 @@ if (args.verify) {
   const a = await grab(first, k);
   await grab(first, 0);                      // render a different frame in between
   const b = await grab(first, k);
-  const same = sha(a) === sha(b);
+  let same = sha(a) === sha(b);
   log(`frame ${k} rendered twice (with frame 0 in between): ${same ? 'IDENTICAL' : 'DIFFERENT'}`);
+  if (!same) {                               // not byte-identical: measure how far apart, inside the page, so only three
+    const d = await first.eval(`(async () => { // numbers cross CDP (large images drawn under a transform can differ by
+      const px = async (url) => {              // one level on a few edge pixels between a cold and a warm draw)
+        const i = new Image(); i.src = url; await i.decode();
+        const c = Object.assign(document.createElement('canvas'), { width: i.width, height: i.height });
+        const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(i, 0, 0);
+        return x.getImageData(0, 0, c.width, c.height).data;
+      };
+      const A = await px(window.captureFrame(${k})); window.captureFrame(0); const B = await px(window.captureFrame(${k}));
+      let n = 0, m = 0; for (let i = 0; i < A.length; i++) { const v = Math.abs(A[i] - B[i]); if (v > 2) n++; if (v > m) m = v; }
+      return { n, m, total: A.length };
+    })()`);
+    same = d.n / d.total < 0.001;            // off by at most 2 levels, outside that on under 0.1 % of channel values
+    log(`pixel difference: ${d.n} of ${d.total} channel values more than 2 levels apart (largest ${d.m}): ${same ? 'within tolerance' : 'too far apart'}`);
+  }
   log(same ? 'deterministic: yes' : 'deterministic: NO - find state carried between frames, Date/performance.now, Math.random');
   await first.close();
   process.exit(same ? 0 : 1);
